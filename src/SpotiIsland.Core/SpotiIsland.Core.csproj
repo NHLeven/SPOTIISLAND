@@ -4,4 +4,9 @@
     <RootNamespace>SpotiIsland.Core</RootNamespace>
     <AssemblyName>SpotiIsland.Core</AssemblyName>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\spicetify-extension\spoti-island-bridge.js"
+                      LogicalName="SpotiIsland.Core.Resources.spoti-island-bridge.js" />
+  </ItemGroup>
 </Project>

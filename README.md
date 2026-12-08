@@ -50,13 +50,13 @@ SpotiIsland/
 
 > **Nếu bạn đang chạy bản `SpotiIsland.exe` cũ**, hãy bấm **Chuột phải vào biểu tượng SpotiIsland ở khay hệ thống (góc dưới phải) → Thoát** trước khi build lại bản mới.
 
-### Cách 1: Tải bản dựng sẵn từ GitHub Releases
-1. Vào mục **Releases** trên GitHub, tải file `SpotiIsland-win-x64.zip` mới nhất và giải nén.
-2. Cài Spicetify Bridge:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install-spicetify-bridge.ps1
-   ```
-3. Mở `SpotiIsland.exe` và thưởng thức nhạc trên Spotify Desktop.
+### Cách 1: Tải sẵn 1 file `SpotiIsland.exe` từ GitHub Releases (Khuyên dùng)
+1. Tải trực tiếp file chạy độc lập mới nhất tại: [**SpotiIsland.exe (Releases Latest)**](https://github.com/NHLeven/SPOTIISLAND/releases/latest/download/SpotiIsland.exe) (hoặc vào mục [**Releases**](https://github.com/NHLeven/SPOTIISLAND/releases) để tải kèm `SpotiIsland-win-x64.zip` và `SHA256SUMS.txt`).
+2. Chạy thẳng `SpotiIsland.exe` (không cần cài sẵn `.NET` hay giải nén).
+   - *Lưu ý Windows SmartScreen:* Vì `.exe` mã nguồn mở chưa ký chứng chỉ trả phí, lần đầu mở Windows có thể hiện cảnh báo xanh; bấm **More info → Run anyway** (bạn có thể đối chiếu mã SHA-256 trong `SHA256SUMS.txt`).
+3. **Kết nối Spotify Desktop (lần đầu hoặc sau khi Spotify tự cập nhật):**
+   - Nhấn **Chuột phải** vào Dynamic Island (hoặc biểu tượng ở khay hệ thống góc dưới phải) → **Cài / Sửa kết nối Spotify (Spicetify)**.
+   - Bridge `spoti-island-bridge.js` đã được **nhúng sẵn bên trong `SpotiIsland.exe`** nên app tự cài và kích hoạt cho Spotify (nếu máy chưa có Spicetify CLI, app sẽ gợi ý mở PowerShell cài nhanh giúp bạn).
 
 ### Cách 2: Build từ mã nguồn
 ```powershell
@@ -74,12 +74,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 
 Workflow [`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml) tự động:
 - Build & chạy toàn bộ unit test `.NET 8` + `Node.js` khi push/PR vào `main`/`master`.
-- Đóng gói `SpotiIsland-win-x64.zip` + `SHA256SUMS.txt` thành build artifact.
-- **Tự động tạo GitHub Release** kèm file `SpotiIsland-win-x64.zip` mỗi khi bạn đẩy tag phiên bản dạng `v*`:
-  ```bash
+- Đóng gói `SpotiIsland.exe` (1 file độc lập đã nén), `SpotiIsland-win-x64.zip` và `SHA256SUMS.txt` thành build artifact.
+- **Tự động tạo GitHub Release** đính kèm trực tiếp `SpotiIsland.exe`, `SpotiIsland-win-x64.zip` và `SHA256SUMS.txt` khi bạn đẩy tag phiên bản dạng `v*`:
+  ```powershell
   git tag v1.0.0
   git push origin v1.0.0
   ```
+- Hoặc tạo Release trực tiếp trên web GitHub: vào tab **Actions** → **Build & Release SpotiIsland (Windows)** → **Run workflow** → nhập tag (ví dụ `v1.0.0`).
 
 ---
 
@@ -94,7 +95,7 @@ Workflow [`.github/workflows/build-windows.yml`](.github/workflows/build-windows
 | **Nhấn vào 1 câu lời** | Tua bài hát tới đúng câu đó |
 | **Kéo / bấm trên thanh trượt âm lượng (`−` · loa · `+`)** | Chỉnh trực tiếp âm lượng Spotify ngay giao diện mở rộng; bấm nút loa để tắt/bật tiếng |
 | **Rê chuột lên mép trên màn hình** (khi đang full screen) | Hiện lại Dynamic Island đang ẩn |
-| **Chuột phải** vào Island hoặc khay hệ thống | Bật/tắt dịch lời tiếng Việt, tự ẩn khi mở Spotify / fullscreen, khởi động cùng Windows, thoát |
+| **Chuột phải** vào Island hoặc khay hệ thống | Cài / Sửa kết nối Spotify (Spicetify), bật/tắt dịch lời tiếng Việt, tự ẩn khi mở Spotify / fullscreen, khởi động cùng Windows, thoát |
 
 ---
 

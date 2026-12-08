@@ -16,6 +16,9 @@ Write-Host "Đang publish SpotiIsland.exe (self-contained win-x64)..." -Foregrou
     --self-contained true `
     -p:PublishSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
+    -p:EnableCompressionInSingleFile=true `
+    -p:DebugType=None `
+    -p:DebugSymbols=false `
     -o $outDir
 
 if ($LASTEXITCODE -ne 0) {

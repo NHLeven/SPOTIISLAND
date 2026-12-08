@@ -250,7 +250,7 @@ public sealed class TrayIconHost : IDisposable
             AppendMenuW(hMenu, MF_STRING, new UIntPtr(CMD_TOGGLE_EXPAND), "Mở rộng / Thu gọn Island");
             AppendMenuW(hMenu, MF_STRING, new UIntPtr(CMD_OPEN_SPOTIFY), "Mở Spotify");
             AppendMenuW(hMenu, MF_STRING, new UIntPtr(CMD_SNAP_CENTER), "Đưa về giữa đỉnh màn hình");
-            AppendMenuW(hMenu, MF_STRING, new UIntPtr(CMD_REPAIR_BRIDGE), "Sửa kết nối Spotify (Spicetify)");
+            AppendMenuW(hMenu, MF_STRING, new UIntPtr(CMD_REPAIR_BRIDGE), "Cài / Sửa kết nối Spotify (Spicetify)");
             AppendMenuW(hMenu, MF_SEPARATOR, UIntPtr.Zero, null);
 
             var transFlag = MF_STRING | ((IsTranslationEnabled?.Invoke() ?? false) ? MF_CHECKED : MF_UNCHECKED);

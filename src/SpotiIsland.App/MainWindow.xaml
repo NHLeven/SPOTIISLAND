@@ -60,7 +60,7 @@
                     <MenuItem Header="Mở rộng / Thu gọn Island" Click="ContextToggleExpand_Click" />
                     <MenuItem Header="Mở Spotify" Click="ContextOpenSpotify_Click" />
                     <MenuItem Header="Đưa về giữa đỉnh màn hình" Click="ContextSnapCenter_Click" />
-                    <MenuItem Header="Sửa kết nối Spotify (Spicetify)" Click="ContextRepairBridge_Click" />
+                    <MenuItem Header="Cài / Sửa kết nối Spotify (Spicetify)" Click="ContextRepairBridge_Click" />
                     <Separator />
                     <MenuItem x:Name="MenuTranslateLyrics" Header="Dịch lời bài hát (Tiếng Việt)" IsCheckable="True" Click="ContextTranslate_Click" />
                     <MenuItem x:Name="MenuHideSpotify" Header="Tự ẩn khi Spotify hiện trên màn hình" IsCheckable="True" Click="ContextHideSpotify_Click" />

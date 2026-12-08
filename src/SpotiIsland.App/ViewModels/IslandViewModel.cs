@@ -161,6 +161,7 @@ public sealed class IslandViewModel : INotifyPropertyChanged, IAsyncDisposable
     private bool _isUserSeeking;
     private bool _isRepairingBridge;
     private long _disconnectedSinceUtcMs;
+    private long _lastBridgeHealthCheckUtcMs;
     private long _optimisticSeekTargetMs;
     private long _optimisticSeekSetAtUtcMs;
     private long _optimisticSeekUntilUtcMs;
@@ -506,6 +507,7 @@ public sealed class IslandViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         _startupService.RefreshPathIfEnabled();
         _disconnectedSinceUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        _lastBridgeHealthCheckUtcMs = 0;
         _server.Start();
         _syncTimer.Start();
         _audioVisualizer.SetActive(true);
@@ -519,14 +521,17 @@ public sealed class IslandViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
 
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (now - _disconnectedSinceUtcMs < 8000)
+        if (now - _disconnectedSinceUtcMs < 8000 || now - _lastBridgeHealthCheckUtcMs < 5000)
         {
             return;
         }
 
+        _lastBridgeHealthCheckUtcMs = now;
         if (SpotiIsland.App.Native.SpicetifyRepairService.IsSpotifyProcessRunning())
         {
-            LyricsStatusText = "Spotify đang chạy nhưng chưa đồng bộ (có thể Spotify vừa tự cập nhật). Chuột phải → Sửa kết nối Spotify.";
+            LyricsStatusText = SpotiIsland.App.Native.SpicetifyRepairService.IsSpicetifyInstalled()
+                ? "Spotify đang chạy nhưng chưa đồng bộ (chưa cài bridge hoặc Spotify vừa cập nhật). Chuột phải → Cài / Sửa kết nối Spotify."
+                : "Spotify đang chạy nhưng máy chưa cài Spicetify CLI. Chuột phải → Cài / Sửa kết nối Spotify.";
         }
     }
 
@@ -539,18 +544,35 @@ public sealed class IslandViewModel : INotifyPropertyChanged, IAsyncDisposable
 
         _isRepairingBridge = true;
         await _dispatcher.InvokeAsync(() =>
-            LyricsStatusText = "Đang cài lại & kích hoạt Spicetify Bridge...");
+            LyricsStatusText = "Đang cài / kích hoạt Spicetify Bridge...");
 
         try
         {
-            var (success, message) = await SpotiIsland.App.Native.SpicetifyRepairService.RepairBridgeAsync()
+            var result = await SpotiIsland.App.Native.SpicetifyRepairService.RepairBridgeAsync()
                 .ConfigureAwait(false);
             await _dispatcher.InvokeAsync(() =>
             {
-                LyricsStatusText = message;
-                if (success)
+                LyricsStatusText = result.Message;
+                if (result.Success)
                 {
                     _disconnectedSinceUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    return;
+                }
+
+                if (result.MissingSpicetifyCli)
+                {
+                    var answer = MessageBox.Show(
+                        "Máy của bạn chưa có Spicetify CLI để Spotify kết nối với SpotiIsland.\n\nBạn có muốn mở PowerShell để tự động cài Spicetify CLI ngay bây giờ không?",
+                        "SpotiIsland — Thiếu Spicetify CLI",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Information);
+
+                    if (answer == MessageBoxResult.Yes)
+                    {
+                        LyricsStatusText = SpotiIsland.App.Native.SpicetifyRepairService.LaunchSpicetifyInstallerTerminal()
+                            ? "Đang mở PowerShell cài Spicetify CLI. Cài xong hãy bấm Cài / Sửa kết nối Spotify lại."
+                            : "Không thể tự mở PowerShell. Hãy cài Spicetify CLI thủ công rồi bấm Cài / Sửa kết nối lại.";
+                    }
                 }
             });
         }
