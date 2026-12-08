@@ -1,0 +1,136 @@
+<UserControl x:Class="SpotiIsland.App.Controls.DirectionalVolumeBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Height="34"
+             Focusable="False">
+    <Border Background="#1CFFFFFF"
+            BorderBrush="#2EFFFFFF"
+            BorderThickness="1"
+            CornerRadius="17"
+            ClipToBounds="True"
+            MouseWheel="Bar_MouseWheel">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="34" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="34" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Minus button (-) on left -->
+            <Border x:Name="MinusButton"
+                    Grid.Column="0"
+                    CornerRadius="14"
+                    Margin="3"
+                    Cursor="Hand"
+                    ToolTip="Giảm âm lượng"
+                    PreviewMouseLeftButtonDown="MinusButton_Down"
+                    PreviewMouseLeftButtonUp="StepButton_Up"
+                    LostMouseCapture="StepButton_LostCapture">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="Transparent" />
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#24FFFFFF" />
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Path Data="M 1,5 L 11,5"
+                      Width="12" Height="10"
+                      Stroke="#E0FFFFFF"
+                      StrokeThickness="2"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      IsHitTestVisible="False" />
+            </Border>
+
+            <!-- Center slider groove with sliding speaker button -->
+            <Grid x:Name="TrackSurface"
+                  Grid.Column="1"
+                  Background="Transparent"
+                  Margin="4,0"
+                  Cursor="Hand"
+                  SizeChanged="TrackSurface_SizeChanged"
+                  PreviewMouseLeftButtonDown="TrackSurface_PreviewMouseLeftButtonDown"
+                  PreviewMouseMove="TrackSurface_PreviewMouseMove"
+                  PreviewMouseLeftButtonUp="TrackSurface_PreviewMouseLeftButtonUp"
+                  LostMouseCapture="TrackSurface_LostMouseCapture">
+
+                <Border Height="6"
+                        CornerRadius="3"
+                        VerticalAlignment="Center"
+                        Background="#2EFFFFFF"
+                        IsHitTestVisible="False" />
+
+                <Border x:Name="FillBar"
+                        Height="6"
+                        CornerRadius="3"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Width="26"
+                        Opacity="0.92"
+                        Background="{Binding AccentBrush, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                        IsHitTestVisible="False" />
+
+                <Border x:Name="SpeakerKnob"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Width="26"
+                        Height="26"
+                        CornerRadius="13"
+                        Background="#FFF5F7FA"
+                        IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="8" ShadowDepth="1" Opacity="0.45" Color="#000000" />
+                    </Border.Effect>
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="KnobTranslate" X="0" />
+                    </Border.RenderTransform>
+                    <Grid>
+                        <Path x:Name="IconSound"
+                              Width="13" Height="13" Stretch="Uniform" Fill="#FF09090D"
+                              Data="M14,3.23V5.29C16.89,6.15 19,8.83 19,12C19,15.17 16.89,17.84 14,18.7V20.77C18,19.86 21,16.28 21,12C21,7.72 18,4.14 14,3.23M16.5,12C16.5,10.23 15.5,8.71 14,7.97V16C15.5,15.29 16.5,13.76 16.5,12M3,9V15H7L12,20V4L7,9H3Z" />
+                        <Path x:Name="IconMuted"
+                              Width="13" Height="13" Stretch="Uniform" Fill="#FFE04848"
+                              Visibility="Collapsed"
+                              Data="M12,4L9.91,6.09L12,8.18M4.27,3L3,4.27L7.73,9H3V15H7L12,20V13.27L16.25,17.53C15.58,18.04 14.83,18.46 14,18.7V20.77C15.38,20.45 16.63,19.82 17.68,18.96L19.73,21L21,19.73L12,10.73M19,12C19,12.94 18.8,13.82 18.46,14.64L19.97,16.15C20.62,14.91 21,13.5 21,12C21,7.72 18,4.14 14,3.23V5.29C16.89,6.15 19,8.83 19,12M16.5,12C16.5,10.23 15.5,8.71 14,7.97V10.18L16.45,12.63C16.5,12.43 16.5,12.21 16.5,12Z" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Plus button (+) on right -->
+            <Border x:Name="PlusButton"
+                    Grid.Column="2"
+                    CornerRadius="14"
+                    Margin="3"
+                    Cursor="Hand"
+                    ToolTip="Tăng âm lượng"
+                    PreviewMouseLeftButtonDown="PlusButton_Down"
+                    PreviewMouseLeftButtonUp="StepButton_Up"
+                    LostMouseCapture="StepButton_LostCapture">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="Transparent" />
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#24FFFFFF" />
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Path Data="M 6,1 L 6,11 M 1,6 L 11,6"
+                      Width="12" Height="12"
+                      Stroke="#E0FFFFFF"
+                      StrokeThickness="2"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      IsHitTestVisible="False" />
+            </Border>
+        </Grid>
+    </Border>
+</UserControl>

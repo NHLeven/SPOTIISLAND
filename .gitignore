@@ -1,0 +1,22 @@
+# Build & Publish outputs
+bin/
+obj/
+dist/
+TestResults/
+
+# Visual Studio / IDE files
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.nupkg
+
+# Archives
+*.zip
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini

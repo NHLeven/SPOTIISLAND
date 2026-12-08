@@ -1,0 +1,81 @@
+name: Build & Release SpotiIsland (Windows)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build & Test .NET
+        shell: pwsh
+        run: |
+          dotnet build SpotiIsland.sln -c Release
+          dotnet test SpotiIsland.sln -c Release --no-build --verbosity normal
+
+      - name: Test Spicetify Bridge Extension
+        shell: pwsh
+        run: node --test tests/extension/bridge.test.mjs
+
+      - name: Publish Self-Contained Windows Executable
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+
+      - name: Package Windows Release Zip & Checksum
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/SpotiIsland-win-x64/* -DestinationPath dist/SpotiIsland-win-x64.zip -Force
+          $hash = (Get-FileHash dist/SpotiIsland-win-x64.zip -Algorithm SHA256).Hash
+          "$hash  SpotiIsland-win-x64.zip" | Set-Content dist/SHA256SUMS.txt -Encoding UTF8
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpotiIsland-win-x64
+          path: |
+            dist/SpotiIsland-win-x64.zip
+            dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $prevErrorAction = $ErrorActionPreference
+          $ErrorActionPreference = 'SilentlyContinue'
+          & gh release view $tag *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevErrorAction
+
+          if ($releaseExists) {
+            gh release upload $tag dist/SpotiIsland-win-x64.zip dist/SHA256SUMS.txt --clobber
+          } else {
+            gh release create $tag `
+              dist/SpotiIsland-win-x64.zip `
+              dist/SHA256SUMS.txt `
+              --title "SpotiIsland $tag" `
+              --generate-notes
+          }

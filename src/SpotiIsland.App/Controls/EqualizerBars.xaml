@@ -1,0 +1,10 @@
+<UserControl x:Class="SpotiIsland.App.Controls.EqualizerBars"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Height="20"
+             IsHitTestVisible="False">
+    <StackPanel x:Name="BarsPanel"
+                Orientation="Horizontal"
+                VerticalAlignment="Center"
+                HorizontalAlignment="Center" />
+</UserControl>
