@@ -21,6 +21,40 @@ public sealed class StartupRegistryService
         }
     }
 
+    public void RefreshPathIfEnabled()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunSubKey, writable: true);
+            if (key is null)
+            {
+                return;
+            }
+
+            var existing = key.GetValue(ValueName) as string;
+            if (string.IsNullOrWhiteSpace(existing))
+            {
+                return;
+            }
+
+            var exePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exePath))
+            {
+                return;
+            }
+
+            var desired = $"\"{exePath}\"";
+            if (!string.Equals(existing.Trim(), desired, StringComparison.OrdinalIgnoreCase))
+            {
+                key.SetValue(ValueName, desired);
+            }
+        }
+        catch
+        {
+            // Ignore registry failure.
+        }
+    }
+
     public void SetEnabled(bool enabled)
     {
         try

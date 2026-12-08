@@ -30,12 +30,13 @@ public sealed class TrayIconHost : IDisposable
     private const int CMD_TOGGLE_EXPAND = 1001;
     private const int CMD_OPEN_SPOTIFY = 1002;
     private const int CMD_SNAP_CENTER = 1003;
-    private const int CMD_TOGGLE_TRANSLATION = 1004;
-    private const int CMD_TOGGLE_HIDE_SPOTIFY = 1005;
-    private const int CMD_TOGGLE_HIDE_FULLSCREEN = 1006;
-    private const int CMD_TOGGLE_AUTO_COLLAPSE = 1007;
-    private const int CMD_TOGGLE_STARTUP = 1008;
-    private const int CMD_EXIT = 1009;
+    private const int CMD_REPAIR_BRIDGE = 1004;
+    private const int CMD_TOGGLE_TRANSLATION = 1005;
+    private const int CMD_TOGGLE_HIDE_SPOTIFY = 1006;
+    private const int CMD_TOGGLE_HIDE_FULLSCREEN = 1007;
+    private const int CMD_TOGGLE_AUTO_COLLAPSE = 1008;
+    private const int CMD_TOGGLE_STARTUP = 1009;
+    private const int CMD_EXIT = 1010;
 
     private static readonly IntPtr IDI_APPLICATION = new(32512);
 
@@ -171,6 +172,7 @@ public sealed class TrayIconHost : IDisposable
     public event Action? ToggleExpandRequested;
     public event Action? OpenSpotifyRequested;
     public event Action? SnapTopCenterRequested;
+    public event Action? RepairBridgeRequested;
     public event Action? ToggleTranslationRequested;
     public event Action? ToggleHideWhenSpotifyVisibleRequested;
     public event Action? ToggleHideInFullscreenRequested;
@@ -248,6 +250,7 @@ public sealed class TrayIconHost : IDisposable
             AppendMenuW(hMenu, MF_STRING, new UIntPtr(CMD_TOGGLE_EXPAND), "Mở rộng / Thu gọn Island");
             AppendMenuW(hMenu, MF_STRING, new UIntPtr(CMD_OPEN_SPOTIFY), "Mở Spotify");
             AppendMenuW(hMenu, MF_STRING, new UIntPtr(CMD_SNAP_CENTER), "Đưa về giữa đỉnh màn hình");
+            AppendMenuW(hMenu, MF_STRING, new UIntPtr(CMD_REPAIR_BRIDGE), "Sửa kết nối Spotify (Spicetify)");
             AppendMenuW(hMenu, MF_SEPARATOR, UIntPtr.Zero, null);
 
             var transFlag = MF_STRING | ((IsTranslationEnabled?.Invoke() ?? false) ? MF_CHECKED : MF_UNCHECKED);
@@ -292,6 +295,9 @@ public sealed class TrayIconHost : IDisposable
                 break;
             case CMD_SNAP_CENTER:
                 SnapTopCenterRequested?.Invoke();
+                break;
+            case CMD_REPAIR_BRIDGE:
+                RepairBridgeRequested?.Invoke();
                 break;
             case CMD_TOGGLE_TRANSLATION:
                 ToggleTranslationRequested?.Invoke();

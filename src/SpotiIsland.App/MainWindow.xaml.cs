@@ -5,10 +5,12 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using SpotiIsland.App.Controls;
 using SpotiIsland.App.Native;
 using SpotiIsland.App.ViewModels;
 using SpotiIsland.Core.Audio;
+using SpotiIsland.Core.Layout;
 
 namespace SpotiIsland.App;
 
@@ -26,6 +28,8 @@ public partial class MainWindow : Window
     private readonly IslandViewModel _viewModel;
     private readonly DispatcherTimer _singleClickTimer;
     private readonly DispatcherTimer _environmentTimer;
+    private readonly DispatcherTimer _displayChangeTimer;
+    private readonly DispatcherTimer _dpiVerifyTimer;
     private readonly BackdropColorSampler _backdropSampler = new();
     private readonly double[] _audioLevelsScratch = new double[SpectrumAnalyzer.BandCount];
 
@@ -34,6 +38,8 @@ public partial class MainWindow : Window
     private long _lastBackdropSampleUtcMs;
     private bool _isMorphingToSpotify;
     private bool _isVisualizerRenderingHooked;
+    private bool _pendingTopologyReCenter;
+    private bool _verifyPreferPrimary;
 
     private bool _isShellPointerDown;
     private bool _didShellDrag;
@@ -72,10 +78,25 @@ public partial class MainWindow : Window
         };
         _environmentTimer.Tick += OnEnvironmentTick;
 
+        _displayChangeTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(180)
+        };
+        _displayChangeTimer.Tick += OnDisplayChangeSettled;
+
+        _dpiVerifyTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(90)
+        };
+        _dpiVerifyTimer.Tick += OnDpiVerifyTick;
+
         _viewModel.ActiveLineChanged += OnActiveLineChanged;
         _viewModel.TranslationModeChanged += OnTranslationModeChanged;
 
         SourceInitialized += MainWindow_SourceInitialized;
+        Loaded += MainWindow_Loaded;
+        DpiChanged += MainWindow_DpiChanged;
+        SystemEvents.DisplaySettingsChanged += SystemEvents_DisplaySettingsChanged;
         Deactivated += MainWindow_Deactivated;
         Closed += MainWindow_Closed;
     }
@@ -93,7 +114,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            SnapToTopCenter(saveClear: false);
+            SnapToTopCenter(saveClear: false, preferPrimary: true);
         }
 
         LyricsBorder.Height = _viewModel.IsTranslationEnabled ? LyricsHeightTranslated : LyricsHeightNormal;
@@ -111,6 +132,50 @@ public partial class MainWindow : Window
         _environmentTimer.Start();
     }
 
+    private void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (!_viewModel.Settings.HasCustomPosition)
+        {
+            SnapToTopCenter(saveClear: false, preferPrimary: true);
+        }
+        else
+        {
+            ClampToWorkArea();
+        }
+    }
+
+    private void SystemEvents_DisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            _pendingTopologyReCenter = true;
+            _displayChangeTimer.Stop();
+            _displayChangeTimer.Start();
+        });
+    }
+
+    private void MainWindow_DpiChanged(object sender, DpiChangedEventArgs e)
+    {
+        _displayChangeTimer.Stop();
+        _displayChangeTimer.Start();
+    }
+
+    private void OnDisplayChangeSettled(object? sender, EventArgs e)
+    {
+        _displayChangeTimer.Stop();
+        var topologyChanged = _pendingTopologyReCenter;
+        _pendingTopologyReCenter = false;
+
+        if (!_viewModel.Settings.HasCustomPosition)
+        {
+            SnapToTopCenter(saveClear: false, preferPrimary: topologyChanged);
+        }
+        else
+        {
+            ClampToWorkArea();
+        }
+    }
+
     private void MainWindow_Deactivated(object? sender, EventArgs e)
     {
         if (_viewModel.AutoCollapseOnDeactivate && _viewModel.IsExpanded)
@@ -123,6 +188,9 @@ public partial class MainWindow : Window
     {
         _singleClickTimer.Stop();
         _environmentTimer.Stop();
+        _displayChangeTimer.Stop();
+        _dpiVerifyTimer.Stop();
+        SystemEvents.DisplaySettingsChanged -= SystemEvents_DisplaySettingsChanged;
         UnhookSmoothScroll();
         UnhookVisualizerRendering();
         _backdropSampler.Dispose();
@@ -141,18 +209,77 @@ public partial class MainWindow : Window
         AnimateIslandMorph(expand);
     }
 
-    public void SnapToTopCenter(bool saveClear)
+    public void SnapToTopCenter(bool saveClear) => SnapToTopCenter(saveClear, preferPrimary: false);
+
+    public void SnapToTopCenter(bool saveClear, bool preferPrimary)
     {
-        var centerRef = new Point(
-            double.IsNaN(Left) ? 0 : Left + (Width / 2),
-            double.IsNaN(Top) ? 0 : Top + 24);
-        var workArea = Win32Interop.GetWorkAreaDip(this, centerRef);
-        Left = workArea.Left + ((workArea.Width - Width) / 2.0);
-        Top = workArea.Top + 4;
+        if (_selfHwnd != IntPtr.Zero)
+        {
+            var monitor = Win32Interop.GetMonitorWorkAreaPx(_selfHwnd, preferPrimary);
+            var winRect = Win32Interop.GetWindowRectPx(_selfHwnd);
+            var effectiveWidthDip = Width;
+            if (winRect is { Width: > 0 } r && monitor.DpiScaleX > 0.1)
+            {
+                var currentMon = Win32Interop.GetMonitorWorkAreaPx(_selfHwnd, usePrimaryMonitor: false);
+                if (Math.Abs(currentMon.DpiScaleX - monitor.DpiScaleX) < 0.02)
+                {
+                    effectiveWidthDip = r.Width / monitor.DpiScaleX;
+                }
+            }
+
+            var placement = MonitorPlacementMath.ComputeTopCenterPx(
+                monitor.WorkAreaPx,
+                effectiveWidthDip,
+                monitor.DpiScaleX,
+                monitor.DpiScaleY);
+            Win32Interop.MoveWindowPx(_selfHwnd, placement.LeftPx, placement.TopPx);
+            ScheduleDpiCenterVerify(preferPrimary);
+        }
+        else
+        {
+            var workArea = Win32Interop.GetWorkAreaDip(this, null);
+            Left = workArea.Left + ((workArea.Width - Width) / 2.0);
+            Top = workArea.Top + 4;
+        }
 
         if (saveClear)
         {
             _viewModel.ClearCustomPosition();
+        }
+    }
+
+    private void ScheduleDpiCenterVerify(bool preferPrimary)
+    {
+        _verifyPreferPrimary = preferPrimary;
+        _dpiVerifyTimer.Stop();
+        _dpiVerifyTimer.Start();
+    }
+
+    private void OnDpiVerifyTick(object? sender, EventArgs e)
+    {
+        _dpiVerifyTimer.Stop();
+        if (_selfHwnd == IntPtr.Zero || _viewModel.Settings.HasCustomPosition)
+        {
+            return;
+        }
+
+        var monitor = Win32Interop.GetMonitorWorkAreaPx(_selfHwnd, _verifyPreferPrimary);
+        var winRect = Win32Interop.GetWindowRectPx(_selfHwnd);
+        var effectiveWidthDip = (winRect is { Width: > 0 } r && monitor.DpiScaleX > 0.1)
+            ? (r.Width / monitor.DpiScaleX)
+            : Width;
+
+        var placement = MonitorPlacementMath.ComputeTopCenterPx(
+            monitor.WorkAreaPx,
+            effectiveWidthDip,
+            monitor.DpiScaleX,
+            monitor.DpiScaleY);
+
+        if (winRect is null ||
+            Math.Abs(winRect.Value.Left - placement.LeftPx) > 1 ||
+            Math.Abs(winRect.Value.Top - placement.TopPx) > 1)
+        {
+            Win32Interop.MoveWindowPx(_selfHwnd, placement.LeftPx, placement.TopPx);
         }
     }
 
@@ -265,6 +392,11 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (!_viewModel.IsConnected)
+        {
+            _viewModel.CheckBridgeHealth();
+        }
+
         var nominalRectPx = GetNominalIslandRectPx();
         var nextMode = WindowVisibilityMonitor.EvaluateDisplayMode(
             _selfHwnd,
@@ -357,11 +489,20 @@ public partial class MainWindow : Window
 
     private Rect GetNominalIslandRectPx()
     {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var shellWidth = IslandShell.ActualWidth > 0 ? IslandShell.ActualWidth : CompactPillWidth;
+        var shellHeight = IslandShell.ActualHeight > 0 ? IslandShell.ActualHeight : CompactPillHeight;
+        var winRect = Win32Interop.GetWindowRectPx(_selfHwnd);
+        if (winRect is { } r)
+        {
+            var leftPx = r.Left + ((r.Width - (shellWidth * dpi.DpiScaleX)) * 0.5);
+            var topPx = r.Top + (10.0 * dpi.DpiScaleY);
+            return new Rect(leftPx, topPx, shellWidth * dpi.DpiScaleX, shellHeight * dpi.DpiScaleY);
+        }
+
         var source = PresentationSource.FromVisual(this);
         var toDevice = source?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
 
-        var shellWidth = IslandShell.ActualWidth > 0 ? IslandShell.ActualWidth : CompactPillWidth;
-        var shellHeight = IslandShell.ActualHeight > 0 ? IslandShell.ActualHeight : CompactPillHeight;
         var shellLeftDip = Left + ((Width - shellWidth) * 0.5);
         var shellTopDip = Top + 10.0;
 
@@ -401,24 +542,65 @@ public partial class MainWindow : Window
 
     private void ClampToWorkArea()
     {
-        var probe = new Point(Left + (Width / 2), Top + 24);
-        var workArea = Win32Interop.GetWorkAreaDip(this, probe);
-        Left = Math.Clamp(Left, workArea.Left - 80, workArea.Right - Width + 80);
-        Top = Math.Clamp(Top, workArea.Top - 8, workArea.Bottom - 80);
+        if (_selfHwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var winRect = Win32Interop.GetWindowRectPx(_selfHwnd);
+        if (winRect is null)
+        {
+            return;
+        }
+
+        var monitor = Win32Interop.GetMonitorWorkAreaPx(_selfHwnd, usePrimaryMonitor: false);
+        var placement = MonitorPlacementMath.ComputeSnapOrClampPx(
+            winRect.Value,
+            monitor.WorkAreaPx,
+            Width,
+            monitor.DpiScaleX,
+            monitor.DpiScaleY,
+            snapThresholdDip: -1.0,
+            topSnapThresholdDip: -1.0);
+
+        if (placement.LeftPx != winRect.Value.Left || placement.TopPx != winRect.Value.Top)
+        {
+            Win32Interop.MoveWindowPx(_selfHwnd, placement.LeftPx, placement.TopPx);
+        }
     }
 
     private void SnapHorizontallyIfNearTopCenter()
     {
-        var probe = new Point(Left + (Width / 2), Top + 24);
-        var workArea = Win32Interop.GetWorkAreaDip(this, probe);
-        var centerLeft = workArea.Left + ((workArea.Width - Width) / 2.0);
-        if (Math.Abs(Left - centerLeft) <= 28)
+        if (_selfHwnd == IntPtr.Zero)
         {
-            Left = centerLeft;
+            return;
         }
-        if (Math.Abs(Top - (workArea.Top + 4)) <= 16)
+
+        var winRect = Win32Interop.GetWindowRectPx(_selfHwnd);
+        if (winRect is null)
         {
-            Top = workArea.Top + 4;
+            ClampToWorkArea();
+            return;
+        }
+
+        var monitor = Win32Interop.GetMonitorWorkAreaPx(_selfHwnd, usePrimaryMonitor: false);
+        var placement = MonitorPlacementMath.ComputeSnapOrClampPx(
+            winRect.Value,
+            monitor.WorkAreaPx,
+            Width,
+            monitor.DpiScaleX,
+            monitor.DpiScaleY);
+
+        Win32Interop.MoveWindowPx(_selfHwnd, placement.LeftPx, placement.TopPx);
+
+        if (placement.IsCentered)
+        {
+            _viewModel.ClearCustomPosition();
+            ScheduleDpiCenterVerify(preferPrimary: false);
+        }
+        else
+        {
+            _viewModel.SavePosition(Left, Top);
         }
     }
 
@@ -542,7 +724,6 @@ public partial class MainWindow : Window
             {
                 DragMove();
                 SnapHorizontallyIfNearTopCenter();
-                _viewModel.SavePosition(Left, Top);
             }
             catch
             {
@@ -866,6 +1047,7 @@ public partial class MainWindow : Window
     private void ContextToggleExpand_Click(object sender, RoutedEventArgs e) => ToggleExpanded();
     private void ContextOpenSpotify_Click(object sender, RoutedEventArgs e) => LaunchSpotifyWithMorph();
     private void ContextSnapCenter_Click(object sender, RoutedEventArgs e) => SnapToTopCenter(saveClear: true);
+    private void ContextRepairBridge_Click(object sender, RoutedEventArgs e) => _ = _viewModel.RepairSpicetifyBridgeAsync();
     private void ContextTranslate_Click(object sender, RoutedEventArgs e) => _viewModel.IsTranslationEnabled = MenuTranslateLyrics.IsChecked;
     private void ContextHideSpotify_Click(object sender, RoutedEventArgs e) => _viewModel.HideWhenSpotifyVisible = MenuHideSpotify.IsChecked;
     private void ContextHideFullscreen_Click(object sender, RoutedEventArgs e) => _viewModel.HideInFullscreen = MenuHideFullscreen.IsChecked;

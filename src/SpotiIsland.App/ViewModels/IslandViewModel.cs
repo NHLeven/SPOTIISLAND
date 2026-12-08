@@ -159,6 +159,8 @@ public sealed class IslandViewModel : INotifyPropertyChanged, IAsyncDisposable
     private bool _isTranslating;
     private bool _isManualScrolling;
     private bool _isUserSeeking;
+    private bool _isRepairingBridge;
+    private long _disconnectedSinceUtcMs;
     private long _optimisticSeekTargetMs;
     private long _optimisticSeekSetAtUtcMs;
     private long _optimisticSeekUntilUtcMs;
@@ -502,9 +504,60 @@ public sealed class IslandViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public void Start()
     {
+        _startupService.RefreshPathIfEnabled();
+        _disconnectedSinceUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         _server.Start();
         _syncTimer.Start();
         _audioVisualizer.SetActive(true);
+    }
+
+    public void CheckBridgeHealth()
+    {
+        if (IsConnected || _isRepairingBridge || _disconnectedSinceUtcMs <= 0)
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (now - _disconnectedSinceUtcMs < 8000)
+        {
+            return;
+        }
+
+        if (SpotiIsland.App.Native.SpicetifyRepairService.IsSpotifyProcessRunning())
+        {
+            LyricsStatusText = "Spotify đang chạy nhưng chưa đồng bộ (có thể Spotify vừa tự cập nhật). Chuột phải → Sửa kết nối Spotify.";
+        }
+    }
+
+    public async Task RepairSpicetifyBridgeAsync()
+    {
+        if (_isRepairingBridge)
+        {
+            return;
+        }
+
+        _isRepairingBridge = true;
+        await _dispatcher.InvokeAsync(() =>
+            LyricsStatusText = "Đang cài lại & kích hoạt Spicetify Bridge...");
+
+        try
+        {
+            var (success, message) = await SpotiIsland.App.Native.SpicetifyRepairService.RepairBridgeAsync()
+                .ConfigureAwait(false);
+            await _dispatcher.InvokeAsync(() =>
+            {
+                LyricsStatusText = message;
+                if (success)
+                {
+                    _disconnectedSinceUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                }
+            });
+        }
+        finally
+        {
+            await _dispatcher.InvokeAsync(() => _isRepairingBridge = false);
+        }
     }
 
     public void SetVisualizerActive(bool active) => _audioVisualizer.SetActive(active);
@@ -708,6 +761,7 @@ public sealed class IslandViewModel : INotifyPropertyChanged, IAsyncDisposable
                 IsTranslating = false;
                 _vocalTracker.Clear();
                 ActiveLineProgress = 0.0;
+                _disconnectedSinceUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 _playerState = PlayerState.Disconnected;
                 _lyricsPayload = LyricsPayload.Empty(string.Empty);
                 LyricsLines.Clear();
@@ -715,16 +769,40 @@ public sealed class IslandViewModel : INotifyPropertyChanged, IAsyncDisposable
                 AlbumArt = null;
                 AccentColor = DefaultAccentColor;
                 DisplayPositionMs = 0;
-                LyricsStatusText = "Hãy mở Spotify Desktop (đã cài Spicetify bridge)";
+                if (!_isRepairingBridge)
+                {
+                    LyricsStatusText = "Hãy mở Spotify Desktop (đã cài Spicetify bridge)";
+                }
                 RaiseAllPlayerProperties();
             }
             else
             {
+                _disconnectedSinceUtcMs = 0;
                 _playerState = _playerState with { Connected = true };
                 OnPropertyChanged(nameof(IsConnected));
                 OnPropertyChanged(nameof(Title));
                 OnPropertyChanged(nameof(Artist));
                 TrayMetadataChanged?.Invoke();
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(1200).ConfigureAwait(false);
+                        await _dispatcher.InvokeAsync(async () =>
+                        {
+                            if (_server.IsConnected && !HasTrack)
+                            {
+                                await _server.SendCommandAsync(
+                                    BridgeProtocol.CreateSimpleCommand(BridgeActions.RequestState)).ConfigureAwait(false);
+                            }
+                        });
+                    }
+                    catch
+                    {
+                        // Ignore startup state check failures.
+                    }
+                });
             }
 
             UpdateSyncTimerInterval();

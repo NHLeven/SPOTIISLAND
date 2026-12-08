@@ -204,3 +204,79 @@ test("bridge handles seek <= 1 quirk, volume unmute, playback commands, and NONE
 
     bridge.stop();
 });
+
+test("bridge watchdog recovers from stuck CONNECTING socket and sends fresh hello and state", () => {
+    const sockets = [];
+    const intervals = [];
+    const timeouts = [];
+    let nowMs = 1000;
+
+    class FlakyWebSocket {
+        constructor(url) {
+            this.url = url;
+            this.readyState = 0; // CONNECTING
+            this.sent = [];
+            this.closed = false;
+            sockets.push(this);
+        }
+        send(data) {
+            this.sent.push(JSON.parse(data));
+        }
+        close() {
+            this.closed = true;
+            this.readyState = 3;
+        }
+    }
+
+    const mockSpicetify = {
+        Player: {
+            data: { item: { uri: "spotify:track:t1", name: "Song", artists: [{ name: "Art" }] } },
+            isPlaying: () => true,
+            getDuration: () => 180000,
+            getProgress: () => 5000,
+            getVolume: () => 0.8,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+        },
+        CosmosAsync: { get: async () => null },
+        Platform: {},
+    };
+
+    const bridge = createBridge({
+        spicetify: mockSpicetify,
+        WebSocket: FlakyWebSocket,
+        fetch: async () => ({ ok: false }),
+        localStorage: { getItem: () => null },
+        now: () => nowMs,
+        setInterval: (fn) => {
+            intervals.push(fn);
+            return intervals.length;
+        },
+        clearInterval: () => {},
+        setTimeout: (fn) => {
+            timeouts.push(fn);
+            return timeouts.length;
+        },
+        clearTimeout: () => {},
+    });
+
+    bridge.start();
+    assert.equal(sockets.length, 1);
+
+    // Simulate WebSocket stuck in CONNECTING for > 6000ms
+    nowMs += 6500;
+    intervals[0]();
+    assert.equal(sockets[0].closed, true);
+    assert.equal(timeouts.length, 1);
+
+    // Trigger reconnect timeout -> new socket opens cleanly
+    timeouts[0]();
+    assert.equal(sockets.length, 2);
+    sockets[1].readyState = 1;
+    sockets[1].onopen();
+
+    assert.ok(sockets[1].sent.some((m) => m.type === "hello"));
+    assert.ok(sockets[1].sent.some((m) => m.type === "state" && m.trackId === "t1"));
+
+    bridge.stop();
+});

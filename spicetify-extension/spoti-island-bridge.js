@@ -241,11 +241,14 @@
         const clearIntervalFn = deps.clearInterval || globalThis.clearInterval;
         const nowFn = deps.now || (() => Date.now());
 
+        const win = deps.window || (typeof window !== "undefined" ? window : null);
+
         let ws = null;
         let stopped = false;
         let reconnectTimer = null;
         let pollTimer = null;
         let reconnectAttempt = 0;
+        let connectStartedAt = 0;
         let lastSnapshot = null;
         let lastSentAt = 0;
         let lastTrackId = "";
@@ -566,6 +569,7 @@
         function connect() {
             if (stopped) return;
             const url = `ws://127.0.0.1:${getPort()}`;
+            connectStartedAt = nowFn();
             try {
                 ws = new WebSocketCtor(url);
             } catch {
@@ -575,6 +579,8 @@
 
             ws.onopen = () => {
                 reconnectAttempt = 0;
+                lastSnapshot = null;
+                lastTrackId = "";
                 sendJson({ type: "hello", client: "spicetify", version: "1.0.0" });
                 handleSongChange(false);
             };
@@ -596,14 +602,45 @@
         const onSongChange = () => handleSongChange(false);
         const onPlayPause = () => pushState(true);
         const onProgress = () => pushState(false);
+        const onWindowWake = () => {
+            if (stopped) return;
+            if (!ws || ws.readyState !== 1) {
+                if (reconnectTimer != null) {
+                    clearTimeoutFn(reconnectTimer);
+                    reconnectTimer = null;
+                }
+                connect();
+            } else {
+                pushState(true);
+            }
+        };
 
         function start() {
             stopped = false;
             spicetify.Player.addEventListener("songchange", onSongChange);
             spicetify.Player.addEventListener("onplaypause", onPlayPause);
             spicetify.Player.addEventListener("onprogress", onProgress);
+            win?.addEventListener?.("focus", onWindowWake);
+            win?.addEventListener?.("online", onWindowWake);
+            win?.document?.addEventListener?.("visibilitychange", onWindowWake);
 
             pollTimer = setIntervalFn(() => {
+                if (!ws && reconnectTimer == null) {
+                    connect();
+                } else if (ws && ws.readyState === 0 && nowFn() - connectStartedAt > 6000) {
+                    try {
+                        ws.onclose = null;
+                        ws.close();
+                    } catch {
+                        // ignore
+                    }
+                    ws = null;
+                    scheduleReconnect();
+                } else if (ws && ws.readyState >= 2) {
+                    ws = null;
+                    scheduleReconnect();
+                }
+
                 const currentId = readPlayerState().state.trackId;
                 if (currentId && currentId !== lastTrackId) {
                     handleSongChange(false);
@@ -620,6 +657,9 @@
             spicetify.Player.removeEventListener?.("songchange", onSongChange);
             spicetify.Player.removeEventListener?.("onplaypause", onPlayPause);
             spicetify.Player.removeEventListener?.("onprogress", onProgress);
+            win?.removeEventListener?.("focus", onWindowWake);
+            win?.removeEventListener?.("online", onWindowWake);
+            win?.document?.removeEventListener?.("visibilitychange", onWindowWake);
 
             if (reconnectTimer != null) {
                 clearTimeoutFn(reconnectTimer);
@@ -656,12 +696,7 @@
         }
 
         function tryInit() {
-            if (
-                typeof Spicetify !== "undefined" &&
-                Spicetify?.Player &&
-                Spicetify?.CosmosAsync &&
-                Spicetify?.Platform
-            ) {
+            if (typeof Spicetify !== "undefined" && Spicetify?.Player) {
                 const bridge = createBridge({
                     spicetify: Spicetify,
                     WebSocket: globalThis.WebSocket,

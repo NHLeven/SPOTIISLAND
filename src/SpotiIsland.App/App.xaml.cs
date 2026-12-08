@@ -43,6 +43,7 @@ public partial class App : Application
         _trayIconHost.ToggleExpandRequested += () => _mainWindow.Dispatcher.Invoke(() => _mainWindow.ToggleExpanded());
         _trayIconHost.OpenSpotifyRequested += () => _mainWindow.Dispatcher.Invoke(() => _mainWindow.LaunchSpotifyWithMorph());
         _trayIconHost.SnapTopCenterRequested += () => _mainWindow.Dispatcher.Invoke(() => _mainWindow.SnapToTopCenter(saveClear: true));
+        _trayIconHost.RepairBridgeRequested += () => _ = _viewModel.RepairSpicetifyBridgeAsync();
         _trayIconHost.ToggleTranslationRequested += () => _mainWindow.Dispatcher.Invoke(() => _viewModel.IsTranslationEnabled = !_viewModel.IsTranslationEnabled);
         _trayIconHost.ToggleHideWhenSpotifyVisibleRequested += () => _mainWindow.Dispatcher.Invoke(() => _viewModel.HideWhenSpotifyVisible = !_viewModel.HideWhenSpotifyVisible);
         _trayIconHost.ToggleHideInFullscreenRequested += () => _mainWindow.Dispatcher.Invoke(() => _viewModel.HideInFullscreen = !_viewModel.HideInFullscreen);

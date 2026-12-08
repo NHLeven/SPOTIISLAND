@@ -23,6 +23,7 @@ public sealed class SpicetifyBridgeServer : IAsyncDisposable
     private Task? _acceptLoopTask;
     private WebSocket? _activeSocket;
     private long _activeConnectionId;
+    private long _lastStateConnectionId;
 
     public SpicetifyBridgeServer(int port = 29741)
     {
@@ -64,15 +65,23 @@ public sealed class SpicetifyBridgeServer : IAsyncDisposable
 
     public void Start()
     {
-        if (_listener is not null)
+        if (_listener is not null || _acceptLoopTask is not null)
         {
             return;
         }
 
         _cts = new CancellationTokenSource();
-        _listener = new TcpListener(IPAddress.Loopback, _requestedPort);
-        _listener.Start();
-        _acceptLoopTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
+        try
+        {
+            var listener = new TcpListener(IPAddress.Loopback, _requestedPort);
+            listener.Start();
+            _listener = listener;
+            _acceptLoopTask = Task.Run(() => AcceptLoopAsync(_cts.Token));
+        }
+        catch (SocketException) when (_requestedPort > 0)
+        {
+            _acceptLoopTask = Task.Run(() => RetryBindAndAcceptLoopAsync(_cts.Token));
+        }
     }
 
     public async Task<bool> SendCommandAsync(CommandMessage command, CancellationToken ct = default)
@@ -152,6 +161,40 @@ public sealed class SpicetifyBridgeServer : IAsyncDisposable
                string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
                string.Equals(host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
                string.Equals(host, "::1", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task RetryBindAndAcceptLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var listener = new TcpListener(IPAddress.Loopback, _requestedPort);
+                listener.Start();
+                _listener = listener;
+                break;
+            }
+            catch (SocketException)
+            {
+                try
+                {
+                    await Task.Delay(1500, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+            catch
+            {
+                return;
+            }
+        }
+
+        if (!ct.IsCancellationRequested && _listener is not null)
+        {
+            await AcceptLoopAsync(ct).ConfigureAwait(false);
+        }
     }
 
     private async Task AcceptLoopAsync(CancellationToken ct)
@@ -245,7 +288,27 @@ public sealed class SpicetifyBridgeServer : IAsyncDisposable
 
             ConnectionChanged?.Invoke(true);
 
-            await ReceiveLoopAsync(socket, serverCt).ConfigureAwait(false);
+            var connIdSnapshot = connectionId;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(500, serverCt).ConfigureAwait(false);
+                    if (Volatile.Read(ref _activeConnectionId) == connIdSnapshot &&
+                        Volatile.Read(ref _lastStateConnectionId) != connIdSnapshot)
+                    {
+                        await SendCommandAsync(
+                            BridgeProtocol.CreateSimpleCommand(BridgeActions.RequestState),
+                            serverCt).ConfigureAwait(false);
+                    }
+                }
+                catch
+                {
+                    // Ignore transient nudge failures.
+                }
+            }, CancellationToken.None);
+
+            await ReceiveLoopAsync(socket, connectionId, serverCt).ConfigureAwait(false);
         }
         catch
         {
@@ -276,7 +339,7 @@ public sealed class SpicetifyBridgeServer : IAsyncDisposable
         }
     }
 
-    private async Task ReceiveLoopAsync(WebSocket socket, CancellationToken ct)
+    private async Task ReceiveLoopAsync(WebSocket socket, long connectionId, CancellationToken ct)
     {
         var buffer = new byte[16 * 1024];
         using var messageStream = new MemoryStream();
@@ -327,12 +390,12 @@ public sealed class SpicetifyBridgeServer : IAsyncDisposable
             {
                 var json = Encoding.UTF8.GetString(messageStream.GetBuffer(), 0, (int)messageStream.Length);
                 messageStream.SetLength(0);
-                ProcessIncomingJson(json);
+                ProcessIncomingJson(json, connectionId);
             }
         }
     }
 
-    private void ProcessIncomingJson(string json)
+    private void ProcessIncomingJson(string json, long connectionId)
     {
         ParsedIncomingMessage? parsed;
         try
@@ -353,6 +416,7 @@ public sealed class SpicetifyBridgeServer : IAsyncDisposable
         {
             case "state" when parsed.State is not null:
             {
+                Volatile.Write(ref _lastStateConnectionId, connectionId);
                 var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 StateReceived?.Invoke(parsed.State.ToPlayerState(nowMs));
                 break;
