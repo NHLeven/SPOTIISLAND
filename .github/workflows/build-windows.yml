@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Tùy chọn: Tag phát hành Release (ví dụ v1.0.0; để trống nếu chỉ build thử)'
+        description: 'Tùy chọn: Tag phát hành Release (ví dụ v2.0.0; để trống nếu chỉ build thử)'
         required: false
         default: ''
         type: string
@@ -24,27 +24,26 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup .NET 8
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust Dependencies
+        uses: Swatinem/rust-cache@v2
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Build & Test .NET
+      - name: Test Rust Workspace
         shell: pwsh
-        run: |
-          dotnet build SpotiIsland.sln -c Release
-          dotnet test SpotiIsland.sln -c Release --no-build --verbosity normal
+        run: cargo test --workspace
 
       - name: Test Spicetify Bridge Extension
         shell: pwsh
         run: node --test tests/extension/bridge.test.mjs
 
-      - name: Publish Self-Contained Windows Executable
+      - name: Build Windows Release Executable
         shell: pwsh
         run: ./scripts/build-windows.ps1
 
@@ -81,7 +80,7 @@ jobs:
         run: |
           $tag = if ($env:IS_TAG_PUSH -eq 'true') { $env:REF_NAME } else { $env:INPUT_RELEASE_TAG.Trim() }
           if ($tag -notmatch '^v[0-9A-Za-z._-]+$') {
-            throw "Tag phát hành '$tag' không hợp lệ. Hãy dùng định dạng bắt đầu bằng 'v' (ví dụ v1.0.0)."
+            throw "Tag phát hành '$tag' không hợp lệ. Hãy dùng định dạng bắt đầu bằng 'v' (ví dụ v2.0.0)."
           }
 
           $prevErrorAction = $ErrorActionPreference

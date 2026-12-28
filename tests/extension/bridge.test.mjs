@@ -280,3 +280,190 @@ test("bridge watchdog recovers from stuck CONNECTING socket and sends fresh hell
 
     bridge.stop();
 });
+
+test("bridge uses fast reconnect cadence (500ms -> 1s -> 2s -> max 3s) and immediately pushes hello, state, and lyrics on open", async () => {
+    const sockets = [];
+    const scheduled = [];
+
+    class ReconnectWebSocket {
+        constructor(url) {
+            this.url = url;
+            this.readyState = 0;
+            this.sent = [];
+            this.closed = false;
+            sockets.push(this);
+        }
+        send(data) {
+            this.sent.push(JSON.parse(data));
+        }
+        close() {
+            this.closed = true;
+            this.readyState = 3;
+        }
+    }
+
+    const mockSpicetify = {
+        Player: {
+            data: {
+                item: {
+                    uri: "spotify:track:fast1",
+                    name: "Fast Reconnect Song",
+                    artists: [{ name: "Artist Fast" }],
+                },
+            },
+            isPlaying: () => true,
+            getDuration: () => 180000,
+            getProgress: () => 15000,
+            getVolume: () => 0.7,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+        },
+        CosmosAsync: {
+            get: async () => ({
+                lyrics: {
+                    syncType: "LINE_SYNCED",
+                    lines: [{ startTimeMs: "10000", words: "Instant sync line" }],
+                },
+            }),
+        },
+        Platform: {},
+    };
+
+    const bridge = createBridge({
+        spicetify: mockSpicetify,
+        WebSocket: ReconnectWebSocket,
+        fetch: async () => ({ ok: false }),
+        localStorage: { getItem: () => null },
+        setInterval: () => 1,
+        clearInterval: () => {},
+        setTimeout: (fn, delay) => {
+            scheduled.push({ fn, delay });
+            return scheduled.length;
+        },
+        clearTimeout: () => {},
+    });
+
+    bridge.start();
+    assert.equal(sockets.length, 1);
+
+    // Simulate consecutive failed connection attempts -> 500, 1000, 2000, 3000, 3000
+    for (let i = 0; i < 5; i++) {
+        sockets[sockets.length - 1].readyState = 3;
+        sockets[sockets.length - 1].onclose();
+        const next = scheduled[scheduled.length - 1];
+        next.fn();
+    }
+
+    assert.deepEqual(
+        scheduled.map((s) => s.delay),
+        [500, 1000, 2000, 3000, 3000]
+    );
+
+    // Now SpotiIsland opens: fresh socket connects and immediately pushes hello, state, and lyrics
+    const liveSocket = sockets[sockets.length - 1];
+    liveSocket.readyState = 1;
+    liveSocket.onopen();
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(liveSocket.sent[0].type, "hello");
+    assert.equal(liveSocket.sent[1].type, "state");
+    assert.equal(liveSocket.sent[1].trackId, "fast1");
+    assert.ok(liveSocket.sent.some((m) => m.type === "lyrics" && m.trackId === "fast1" && m.syncType === "LINE_SYNCED"));
+
+    // After a successful connection, a subsequent disconnect resets cadence back to 500ms
+    liveSocket.readyState = 3;
+    liveSocket.onclose();
+    assert.equal(scheduled[scheduled.length - 1].delay, 500);
+
+    // Reconnecting immediately sends cached lyrics synchronously on open
+    scheduled[scheduled.length - 1].fn();
+    const reconnectedSocket = sockets[sockets.length - 1];
+    reconnectedSocket.readyState = 1;
+    reconnectedSocket.onopen();
+    assert.equal(reconnectedSocket.sent[0].type, "hello");
+    assert.equal(reconnectedSocket.sent[1].type, "state");
+    assert.equal(reconnectedSocket.sent[2].type, "lyrics");
+    assert.equal(reconnectedSocket.sent[2].lines[0].text, "Instant sync line");
+
+    bridge.stop();
+});
+
+test("bridge cleanly closes WebSocket on beforeunload and pagehide without scheduling reconnect", () => {
+    for (const unloadEvent of ["beforeunload", "pagehide"]) {
+        const winListeners = {};
+        let reconnectCount = 0;
+        let closeCode = null;
+        let socketInstance = null;
+
+        class MockWebSocket {
+            constructor(url) {
+                this.url = url;
+                this.readyState = 1;
+                this.closed = false;
+                socketInstance = this;
+            }
+            send() {}
+            close(code) {
+                this.closed = true;
+                this.readyState = 3;
+                closeCode = code;
+            }
+        }
+
+        const mockWindow = {
+            addEventListener: (ev, cb) => {
+                winListeners[ev] = cb;
+            },
+            removeEventListener: (ev, cb) => {
+                if (winListeners[ev] === cb) {
+                    delete winListeners[ev];
+                }
+            },
+            document: {
+                addEventListener: () => {},
+                removeEventListener: () => {},
+            },
+        };
+
+        const mockSpicetify = {
+            Player: {
+                data: { item: { uri: "spotify:track:u1", name: "Song", artists: [{ name: "Art" }] } },
+                isPlaying: () => true,
+                getDuration: () => 180000,
+                getProgress: () => 5000,
+                getVolume: () => 0.8,
+                addEventListener: () => {},
+                removeEventListener: () => {},
+            },
+            CosmosAsync: { get: async () => null },
+            Platform: {},
+        };
+
+        const bridge = createBridge({
+            spicetify: mockSpicetify,
+            WebSocket: MockWebSocket,
+            window: mockWindow,
+            fetch: async () => ({ ok: false }),
+            localStorage: { getItem: () => null },
+            setInterval: () => 1,
+            clearInterval: () => {},
+            setTimeout: () => {
+                reconnectCount++;
+                return reconnectCount;
+            },
+            clearTimeout: () => {},
+        });
+
+        bridge.start();
+        assert.equal(typeof winListeners[unloadEvent], "function");
+
+        // Trigger Spotify window unload
+        winListeners[unloadEvent]();
+        assert.equal(socketInstance.closed, true);
+        assert.equal(closeCode, 1000);
+        assert.equal(reconnectCount, 0);
+        assert.equal(winListeners.beforeunload, undefined);
+        assert.equal(winListeners.pagehide, undefined);
+    }
+});
+

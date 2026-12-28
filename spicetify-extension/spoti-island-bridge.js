@@ -8,6 +8,7 @@
     const DEFAULT_PORT = 29741;
     const POLL_INTERVAL_MS = 300;
     const LYRICS_CACHE_LIMIT = 50;
+    const RECONNECT_DELAYS_MS = [500, 1000, 2000, 3000];
 
     function clamp(value, min, max) {
         return Math.min(max, Math.max(min, value));
@@ -472,6 +473,7 @@
             const player = spicetify.Player;
             switch (msg.action) {
                 case "toggle_play":
+                case "play_pause":
                     player.togglePlay?.();
                     pushState(true);
                     break;
@@ -488,6 +490,7 @@
                     setTimeoutFn(() => handleSongChange(false), 120);
                     break;
                 case "prev":
+                case "previous":
                     player.back?.();
                     setTimeoutFn(() => handleSongChange(false), 120);
                     break;
@@ -558,7 +561,8 @@
             if (stopped || reconnectTimer != null) {
                 return;
             }
-            const delayMs = Math.min(3000, 1000 * (reconnectAttempt + 1));
+            const idx = Math.min(reconnectAttempt, RECONNECT_DELAYS_MS.length - 1);
+            const delayMs = RECONNECT_DELAYS_MS[idx];
             reconnectAttempt++;
             reconnectTimer = setTimeoutFn(() => {
                 reconnectTimer = null;
@@ -568,51 +572,79 @@
 
         function connect() {
             if (stopped) return;
+            if (ws && (ws.readyState === 0 || ws.readyState === 1)) {
+                return;
+            }
             const url = `ws://127.0.0.1:${getPort()}`;
             connectStartedAt = nowFn();
+            let socket;
             try {
-                ws = new WebSocketCtor(url);
+                socket = new WebSocketCtor(url);
             } catch {
                 scheduleReconnect();
                 return;
             }
+            ws = socket;
 
-            ws.onopen = () => {
+            socket.onopen = () => {
+                if (stopped || ws !== socket) return;
                 reconnectAttempt = 0;
                 lastSnapshot = null;
                 lastTrackId = "";
-                sendJson({ type: "hello", client: "spicetify", version: "1.0.0" });
-                handleSongChange(false);
+                sendJson({ type: "hello", client: "spicetify", version: "1.1.0" });
+                const { state } = readPlayerState();
+                const cachedLyrics = state.trackId ? lyricsCache.get(state.trackId) : null;
+                handleSongChange(cachedLyrics?.syncType === "NONE");
             };
 
-            ws.onmessage = (event) => {
+            socket.onmessage = (event) => {
+                if (stopped || ws !== socket) return;
                 handleServerMessage(event?.data);
             };
 
-            ws.onclose = () => {
+            socket.onclose = () => {
+                if (ws !== socket) return;
                 ws = null;
                 scheduleReconnect();
             };
 
-            ws.onerror = () => {
+            socket.onerror = () => {
                 // onclose handles reconnect
             };
         }
 
-        const onSongChange = () => handleSongChange(false);
-        const onPlayPause = () => pushState(true);
-        const onProgress = () => pushState(false);
-        const onWindowWake = () => {
-            if (stopped) return;
-            if (!ws || ws.readyState !== 1) {
+        function reconnectNowIfDisconnected() {
+            if (stopped) return false;
+            if (!ws || ws.readyState >= 2) {
+                ws = null;
+                reconnectAttempt = 0;
                 if (reconnectTimer != null) {
                     clearTimeoutFn(reconnectTimer);
                     reconnectTimer = null;
                 }
                 connect();
-            } else {
+                return true;
+            }
+            return false;
+        }
+
+        const onSongChange = () => {
+            reconnectNowIfDisconnected();
+            handleSongChange(false);
+        };
+        const onPlayPause = () => {
+            reconnectNowIfDisconnected();
+            pushState(true);
+        };
+        const onProgress = () => pushState(false);
+        const onWindowWake = () => {
+            if (stopped) return;
+            if (!reconnectNowIfDisconnected() && ws && ws.readyState === 1) {
                 pushState(true);
             }
+        };
+        const onWindowUnload = () => {
+            stop();
         };
 
         function start() {
@@ -622,30 +654,39 @@
             spicetify.Player.addEventListener("onprogress", onProgress);
             win?.addEventListener?.("focus", onWindowWake);
             win?.addEventListener?.("online", onWindowWake);
+            win?.addEventListener?.("beforeunload", onWindowUnload);
+            win?.addEventListener?.("pagehide", onWindowUnload);
             win?.document?.addEventListener?.("visibilitychange", onWindowWake);
 
             pollTimer = setIntervalFn(() => {
+                if (stopped) return;
                 if (!ws && reconnectTimer == null) {
                     connect();
                 } else if (ws && ws.readyState === 0 && nowFn() - connectStartedAt > 6000) {
+                    const stuckSocket = ws;
+                    ws = null;
                     try {
-                        ws.onclose = null;
-                        ws.close();
+                        stuckSocket.onopen = null;
+                        stuckSocket.onmessage = null;
+                        stuckSocket.onerror = null;
+                        stuckSocket.onclose = null;
+                        stuckSocket.close();
                     } catch {
                         // ignore
                     }
-                    ws = null;
                     scheduleReconnect();
                 } else if (ws && ws.readyState >= 2) {
                     ws = null;
                     scheduleReconnect();
                 }
 
-                const currentId = readPlayerState().state.trackId;
-                if (currentId && currentId !== lastTrackId) {
-                    handleSongChange(false);
-                } else {
-                    pushState(false);
+                if (ws && ws.readyState === 1) {
+                    const currentId = readPlayerState().state.trackId;
+                    if (currentId && currentId !== lastTrackId) {
+                        handleSongChange(false);
+                    } else {
+                        pushState(false);
+                    }
                 }
             }, POLL_INTERVAL_MS);
 
@@ -659,6 +700,8 @@
             spicetify.Player.removeEventListener?.("onprogress", onProgress);
             win?.removeEventListener?.("focus", onWindowWake);
             win?.removeEventListener?.("online", onWindowWake);
+            win?.removeEventListener?.("beforeunload", onWindowUnload);
+            win?.removeEventListener?.("pagehide", onWindowUnload);
             win?.document?.removeEventListener?.("visibilitychange", onWindowWake);
 
             if (reconnectTimer != null) {
@@ -670,13 +713,17 @@
                 pollTimer = null;
             }
             if (ws) {
+                const activeSocket = ws;
+                ws = null;
                 try {
-                    ws.onclose = null;
-                    ws.close();
+                    activeSocket.onopen = null;
+                    activeSocket.onmessage = null;
+                    activeSocket.onerror = null;
+                    activeSocket.onclose = null;
+                    activeSocket.close(1000, "Spotify closing");
                 } catch {
                     // ignore
                 }
-                ws = null;
             }
         }
 

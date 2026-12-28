@@ -1,0 +1,16 @@
+[package]
+name = "spotiisland-core"
+version = "1.0.0"
+edition = "2021"
+description = "Core protocol, WebSocket bridge server, DSP audio analysis, lyrics sync/translation, and dual-source sync arbiter for SpotiIsland."
+
+[dependencies]
+futures-util = "0.3"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2"] }
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util"] }
+tokio-tungstenite = "0.26"

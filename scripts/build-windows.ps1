@@ -2,29 +2,32 @@
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Resolve-Path (Join-Path $scriptDir "..")
+$manifestPath = Join-Path $repoRoot "Cargo.toml"
 $outDir = Join-Path $repoRoot "dist\SpotiIsland-win-x64"
+
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    throw "Không tìm thấy 'cargo'. Hãy cài Rust toolchain từ https://rustup.rs trước khi build."
+}
 
 if (Test-Path $outDir) {
     Remove-Item -Path $outDir -Recurse -Force
 }
+New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
-Write-Host "Đang publish SpotiIsland.exe (self-contained win-x64)..." -ForegroundColor Cyan
+Write-Host "Đang biên dịch SpotiIsland.exe (native Rust release win-x64)..." -ForegroundColor Cyan
 
-& dotnet publish (Join-Path $repoRoot "src\SpotiIsland.App\SpotiIsland.App.csproj") `
-    -c Release `
-    -r win-x64 `
-    --self-contained true `
-    -p:PublishSingleFile=true `
-    -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=true `
-    -p:DebugType=None `
-    -p:DebugSymbols=false `
-    -o $outDir
+& cargo build --release --manifest-path $manifestPath -p spotiisland-app
 
 if ($LASTEXITCODE -ne 0) {
-    throw "Build/publish thất bại với mã lỗi $LASTEXITCODE"
+    throw "Biên dịch Rust thất bại với mã lỗi $LASTEXITCODE"
 }
 
+$exePath = Join-Path $repoRoot "target\release\SpotiIsland.exe"
+if (-not (Test-Path $exePath)) {
+    throw "Không tìm thấy file biên dịch tại: $exePath"
+}
+
+Copy-Item $exePath (Join-Path $outDir "SpotiIsland.exe") -Force
 Copy-Item (Join-Path $repoRoot "spicetify-extension\spoti-island-bridge.js") $outDir -Force
 Copy-Item (Join-Path $repoRoot "scripts\install-spicetify-bridge.ps1") $outDir -Force
 Copy-Item (Join-Path $repoRoot "scripts\uninstall-spicetify-bridge.ps1") $outDir -Force

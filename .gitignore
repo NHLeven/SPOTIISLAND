@@ -1,20 +1,27 @@
-# Build & Publish outputs
+# Rust build outputs (Cargo.lock is intentionally tracked for binary reproducibility)
+/target/
+**/*.rs.bk
+
+# Distribution & binary artifacts
+dist/
+*.zip
+*.exe
+*.pdb
+
+# Legacy build outputs
 bin/
 obj/
-dist/
 TestResults/
 
-# Visual Studio / IDE files
+# IDE files
 .vs/
 .vscode/
+.idea/
 *.user
 *.suo
 *.userosscache
 *.sln.docstates
 *.nupkg
-
-# Archives
-*.zip
 
 # OS metadata
 .DS_Store
